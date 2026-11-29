@@ -1,6 +1,7 @@
 package org.firstinspires.ftc.teamcode.TeleOp;
 
 import com.acmerobotics.dashboard.FtcDashboard;
+import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
 import com.acmerobotics.roadrunner.AccelConstraint;
@@ -26,17 +27,34 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 
-//same as version 1, gamepad 1 drives and runs the ramp, gamepad 2 does everything else
-//uses the version 1 settings in the dashboard
+//gamepad 1 drives and runs the ramp, gamepad 2 does everything else
+@Config
 @TeleOp(name = "TeleRedLeft")
 public class TeleRedLeft extends LinearOpMode {
+    //edit live in the dashboard config tab, flywheel pidf is under Flywheel
+
+    //flywheel speeds up the farther the robot is from the goal
+    public static boolean distanceSpeed = true; //false uses Flywheel.shotVelocity everywhere
+    public static double closeDistance = 32; //inches, at or closer than this uses Flywheel.shotVelocity
+    public static double farDistance = 72; //inches of the farthest shot distance
+    public static double farVelocity = 820; //shot speed at farDistance
+    public static double maxVelocity = 820; //speed never goes above this
+
+    //driving speeds, 1 is full speed
+    public static double driveSpeed = 0.8; //normal driving speed
+    public static double brakeSpeed = 0.4; //speed with gamepad 1 right trigger all the way pressed
+
+    //gamepad 2 triangle tag aim only works below these speeds
+    public static double tagAimMaxSpeed = 3; //inches per second
+    public static double tagAimMaxTurn = 10; //degrees per second
+
     //gamepad 1 triangle: drives to the shot spot, waits for gamepad 2 to shoot, then gives driving back
     private static final int DRIVING = 0; //gamepad 1 drives normally
     private static final int GOING = 1; //driving itself to the shot spot
     private static final int WAITING = 2; //at the shot spot, waiting for gamepad 2 to hold right bumper
     private static final int SHOOTING = 3; //gamepad 2 is holding right bumper
-    private static final double shotSpeed = 2.25; //speed multiplier for driving to the shot spot
-    private static final double freezeSpeed = 18; //inches per second while gamepad 2 holds dpad up or down during the freeze, 0.5 sec is 9 inches
+    private static final double shotSpeed = 2.5; //speed multiplier for driving to the shot spot
+    private static final double freezeSpeed = 24; //inches per second while gamepad 2 holds the dpad during the freeze, 0.5 sec is 12 inches
     private Flywheel flywheel;
     private Intake intake;
     private Transfer transfer;
@@ -58,8 +76,6 @@ public class TeleRedLeft extends LinearOpMode {
         double speed = 1; //flywheel speed
         turret.resetAngle(); //turret must face robot forward at init
         boolean lastRampButton = false;
-        boolean lastDpadLeft = false;
-        boolean lastDpadRight = false;
         boolean lastCircle = false;
         boolean lastSquare = false;
         boolean outtaking = false;
@@ -103,6 +119,9 @@ public class TeleRedLeft extends LinearOpMode {
 
             PoseVelocity2d robotVel = drive.updatePoseEstimate();
             Pose2d currentPose = drive.localizer.getPose();
+            //true while the robot drives or turns, blocks gamepad 2 triangle so the shoot on move aim is used
+            boolean moving = Math.hypot(robotVel.linearVel.x, robotVel.linearVel.y) > tagAimMaxSpeed
+                    || Math.abs(Math.toDegrees(robotVel.angVel)) > tagAimMaxTurn;
 
             //circle resets the location to the corner on the side the robot is on, heading stays from odometry
             if (gamepad2.circle && !lastCircle) {
@@ -117,7 +136,7 @@ public class TeleRedLeft extends LinearOpMode {
             //gamepad 1 triangle drives to the shot spot on this side, press again to cancel
             if (gamepad1.triangle && !lastTriangle) {
                 if (shotMode == DRIVING) {
-                    Vector2d shotSpot = new Vector2d(currentPose.position.x > Turret.sideLineX ? 50 : -50, -11);
+                    Vector2d shotSpot = new Vector2d(currentPose.position.x > Turret.sideLineX ? 54 : -54, -11);
                     //turns on the way so it ends up facing the goal on that side
                     double faceGoal = Math.atan2(Turret.goalY - shotSpot.y, Turret.getGoalX(new Pose2d(shotSpot, 0)) - shotSpot.x);
                     shotTarget = new Pose2d(shotSpot, faceGoal);
@@ -142,12 +161,12 @@ public class TeleRedLeft extends LinearOpMode {
                     gamepad2.rumble(500); //tells gamepad 2 to hold right bumper and shoot
                 }
             } else if (shotMode == WAITING) {
-                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //only gamepad 2 dpad up and down move it
+                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //only the gamepad 2 dpad moves it
                 if (gamepad2.right_bumper) {
                     shotMode = SHOOTING;
                 }
             } else if (shotMode == SHOOTING) {
-                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //gamepad 1 can't drive while gamepad 2 shoots, dpad up and down still move it
+                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //gamepad 1 can't drive while gamepad 2 shoots, the dpad still moves it
                 if (!gamepad2.right_bumper) {
                     shotMode = DRIVING;
                     gamepad1.rumble(300); //driving is back
@@ -155,13 +174,15 @@ public class TeleRedLeft extends LinearOpMode {
             } else {
                 //gamepad 1 drives
                 //same driving as localization test, full speed, sticks released stops and brakes
+                //drives at driveSpeed, right trigger is a brake, all the way pressed is brakeSpeed
+                double brake = driveSpeed - (driveSpeed - brakeSpeed) * gamepad1.right_trigger;
                 drive.setDrivePowers(new PoseVelocity2d(
-                        new Vector2d(-gamepad1.left_stick_y, -gamepad1.left_stick_x),
-                        -gamepad1.right_stick_x * 0.9)); //turning at 0.9x so it is a little easier to control
+                        new Vector2d(-gamepad1.left_stick_y * brake, -gamepad1.left_stick_x * brake),
+                        -gamepad1.right_stick_x * brake));
             }
             double distanceToGoal = Turret.getDistanceToGoal(currentPose);
             //no distance speed during the sweep, the location isn't known yet
-            double shotVelocity = TeleRedLeft_SingleController.distanceSpeed && !findingStart ? TeleRedLeft_SingleController.velocityForDistance(distanceToGoal) : Flywheel.shotVelocity;
+            double shotVelocity = distanceSpeed && !findingStart ? velocityForDistance(distanceToGoal) : Flywheel.shotVelocity;
             flywheel.update(speed * shotVelocity, battery.getVoltage());
 
             //gamepad 1 right bumper toggles the ramp up and down
@@ -172,16 +193,6 @@ public class TeleRedLeft extends LinearOpMode {
 
             //right trigger is like the old stick pushed right, left trigger like pushed left
             double manualTurret = gamepad2.right_trigger - gamepad2.left_trigger;
-
-            //dpad nudges the auto aim left or right, one step per press
-            if (gamepad2.dpad_left && !lastDpadLeft) {
-                turret.adjustAim(1);
-            }
-            if (gamepad2.dpad_right && !lastDpadRight) {
-                turret.adjustAim(-1);
-            }
-            lastDpadLeft = gamepad2.dpad_left;
-            lastDpadRight = gamepad2.dpad_right;
 
             //any stick or trigger cancels the startup sweep
             if (findingStart && (!sticksReleased || Math.abs(manualTurret) > 0.1)) {
@@ -196,7 +207,7 @@ public class TeleRedLeft extends LinearOpMode {
                 }
             } else if (Math.abs(manualTurret) > 0.1) {
                 turret.spinTurret(manualTurret);
-            } else if (gamepad2.triangle && turret.aimAtTag(currentPose)) {
+            } else if (gamepad2.triangle && !moving && turret.aimAtTag(currentPose)) {
                 //holding triangle points the turret straight at the april tags
             } else {
                 turret.aimAtGoal(currentPose, robotVel);
@@ -228,15 +239,29 @@ public class TeleRedLeft extends LinearOpMode {
         }
     }
 
-    //during the freeze, holding gamepad 2 dpad up drives forward and dpad down drives back, nothing held stays still
-    //uses the drive's tuned kS and kV to turn freezeSpeed into motor power
+    //during the freeze, gamepad 2 dpad up/down drives forward/back and left/right strafes, nothing held stays still
+    //uses the drive's tuned kS and kV to turn freezeSpeed into motor power, strafing needs more power for the same speed
     private PoseVelocity2d freezeDrive(double batteryVoltage) {
-        double direction = gamepad2.dpad_up ? 1 : gamepad2.dpad_down ? -1 : 0;
-        if (direction == 0) {
+        double forward = gamepad2.dpad_up ? 1 : gamepad2.dpad_down ? -1 : 0;
+        double left = gamepad2.dpad_left ? 1 : gamepad2.dpad_right ? -1 : 0;
+        if (forward == 0 && left == 0) {
             return new PoseVelocity2d(new Vector2d(0, 0), 0);
         }
-        double volts = MecanumDrive.PARAMS.kS + MecanumDrive.PARAMS.kV / MecanumDrive.PARAMS.inPerTick * freezeSpeed;
-        double power = Math.min(1, volts / batteryVoltage);
-        return new PoseVelocity2d(new Vector2d(direction * power, 0), 0);
+        double speed = freezeSpeed;
+        if (forward != 0 && left != 0) {
+            speed /= Math.sqrt(2); //diagonal goes the same speed, not faster
+        }
+        double forwardVolts = MecanumDrive.PARAMS.kS + MecanumDrive.PARAMS.kV / MecanumDrive.PARAMS.inPerTick * speed;
+        double leftVolts = MecanumDrive.PARAMS.kS + MecanumDrive.PARAMS.kV / MecanumDrive.PARAMS.lateralInPerTick * speed;
+        double forwardPower = forward * Math.min(1, forwardVolts / batteryVoltage);
+        double leftPower = left * Math.min(1, leftVolts / batteryVoltage);
+        return new PoseVelocity2d(new Vector2d(forwardPower, leftPower), 0);
+    }
+
+    //straight line through the close and far speeds, kept between the close speed and maxVelocity
+    static double velocityForDistance(double distance) {
+        double slope = (farVelocity - Flywheel.shotVelocity) / (farDistance - closeDistance);
+        double velocity = Flywheel.shotVelocity + slope * (distance - closeDistance);
+        return Math.max(Flywheel.shotVelocity, Math.min(maxVelocity, velocity));
     }
 }

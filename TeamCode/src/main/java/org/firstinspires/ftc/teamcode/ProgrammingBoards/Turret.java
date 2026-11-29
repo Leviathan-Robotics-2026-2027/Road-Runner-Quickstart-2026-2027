@@ -50,6 +50,12 @@ public class Turret {
     public static double turretSpeed = -0.2; //manual stick speed
     public static double aimStep = 1.5; //degrees per dpad press
 
+    //shoot on the move, aims ahead or behind the goal so the robot's momentum carries the ball in
+    public static boolean shootOnMove = true; //false aims straight at the goal
+    public static double ballSpeed = 100; //inches per second the ball flies flat, lower aims further ahead
+    public static double extraFlightTime = 0; //seconds added to every flight time
+    public static double leadScale = 1.2; //1 is full correction, 0.5 is half
+
     //pushes against the spin when the turret should stop
     public static double brakeGain = 0.2; //percent power per degree per second
     public static double brakeMaxPower = 40; //percent power cap
@@ -558,8 +564,25 @@ public class Turret {
         double pivotX = pose.position.x + turretOffsetX * cos - turretOffsetY * sin;
         double pivotY = pose.position.y + turretOffsetX * sin + turretOffsetY * cos;
 
+        //robot velocity on the field
+        double fieldVelX = robotVel.linearVel.x * cos - robotVel.linearVel.y * sin;
+        double fieldVelY = robotVel.linearVel.x * sin + robotVel.linearVel.y * cos;
+
         double dx = getGoalX(pose) - pivotX;
         double dy = goalY - pivotY;
+        if (shootOnMove) {
+            //the ball keeps the robot's speed, so aim at where the goal will look like after the flight
+            //run twice so the flight time matches the moved aim point
+            double aimDx = dx;
+            double aimDy = dy;
+            for (int i = 0; i < 2; i++) {
+                double flightTime = Math.hypot(aimDx, aimDy) / ballSpeed + extraFlightTime;
+                aimDx = dx - fieldVelX * flightTime * leadScale;
+                aimDy = dy - fieldVelY * flightTime * leadScale;
+            }
+            dx = aimDx;
+            dy = aimDy;
+        }
         double distSq = dx * dx + dy * dy;
         if (distSq < 1) {
             brake(); //holds still instead of coasting
@@ -572,8 +595,6 @@ public class Turret {
         targetAngle = pickReachableAngle(Math.toDegrees(fieldAngle - heading) + aimOffset, currentAngle);
 
         //how fast the turret needs to turn to stay on target, from the robot moving and turning
-        double fieldVelX = robotVel.linearVel.x * cos - robotVel.linearVel.y * sin;
-        double fieldVelY = robotVel.linearVel.x * sin + robotVel.linearVel.y * cos;
         double goalAngleRate = (dy * fieldVelX - dx * fieldVelY) / distSq;
         double turretRate = Math.toDegrees(goalAngleRate - robotVel.angVel);
 
