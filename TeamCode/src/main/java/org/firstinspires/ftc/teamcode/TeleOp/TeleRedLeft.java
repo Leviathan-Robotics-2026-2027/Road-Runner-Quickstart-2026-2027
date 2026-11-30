@@ -22,12 +22,14 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import java.util.Arrays;
 
 import org.firstinspires.ftc.teamcode.MecanumDrive;
+import org.firstinspires.ftc.teamcode.ProgrammingBoards.BallSensor;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Flywheel;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 
 //gamepad 1 drives and runs the ramp, gamepad 2 does everything else
+//TeleRedRight, TeleBlueLeft and TeleBlueRight are this same teleop with a different start corner and alliance
 @Config
 @TeleOp(name = "TeleRedLeft")
 public class TeleRedLeft extends LinearOpMode {
@@ -59,18 +61,36 @@ public class TeleRedLeft extends LinearOpMode {
     private Intake intake;
     private Transfer transfer;
     private Turret turret;
+    private BallSensor ballSensor;
+
+    //which side this teleop is for, the other teleops change these
+    protected double allianceY = -1; //-1 is red (y < 0), 1 is blue (y > 0)
+    protected double startX = -60; //start corner x
+    protected double startHeading = 0; //start heading in degrees
 
     @Override
     public void runOpMode() throws InterruptedException {
+        //aims at this alliance's hive, put back after so the other opmodes keep the red value
+        double savedGoalY = Turret.goalY;
+        Turret.goalY = Math.abs(savedGoalY) * allianceY;
+        try {
+            runTeleOp();
+        } finally {
+            Turret.goalY = savedGoalY;
+        }
+    }
+
+    private void runTeleOp() throws InterruptedException {
 
         //sends telemetry to both driver station and ftc dashboard
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
-        MecanumDrive drive = new MecanumDrive(hardwareMap, new Pose2d(-60, -60, Math.toRadians(0)));
+        MecanumDrive drive = new MecanumDrive(hardwareMap, new Pose2d(startX, 60 * allianceY, Math.toRadians(startHeading)));
         flywheel = new Flywheel(hardwareMap);
         intake = new Intake(hardwareMap); //ramp starts straight up
         transfer = new Transfer(hardwareMap);
         turret = new Turret(hardwareMap);
+        ballSensor = new BallSensor(hardwareMap);
 
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
         double speed = 1; //flywheel speed
@@ -82,7 +102,6 @@ public class TeleRedLeft extends LinearOpMode {
         boolean lastTriangle = false;
         int shotMode = DRIVING;
         Action goToShot = null;
-        Pose2d shotTarget = null; //where triangle is driving to, facing the goal
         //goes shotSpeed times faster than the normal road runner limits
         VelConstraint fastVel = new MinVelConstraint(Arrays.asList(
                 drive.kinematics.new WheelVelConstraint(MecanumDrive.PARAMS.maxWheelVel * shotSpeed),
@@ -90,26 +109,20 @@ public class TeleRedLeft extends LinearOpMode {
         AccelConstraint fastAccel = new ProfileAccelConstraint(
                 MecanumDrive.PARAMS.minProfileAccel * shotSpeed, MecanumDrive.PARAMS.maxProfileAccel * shotSpeed);
         ElapsedTime outtakeTimer = new ElapsedTime();
+        ElapsedTime yellowTimer = new ElapsedTime(); //time yellow has been seen without a break
+        ElapsedTime rejectTimer = new ElapsedTime(); //time since red or blue was last seen
+        boolean rejecting = false;
+        boolean intakeFull = false; //yellow was seen long enough, intake stays off
+        boolean lastLeftBumper = false;
 
+        telemetry.addData("test", "upload 6");
+        telemetry.update();
         waitForStart();
         ElapsedTime matchTimer = new ElapsedTime(); //teleop is 2 minutes
-        boolean warned30 = false;
-        boolean warned10 = false;
         boolean warnedEnd = false;
         boolean findingStart = turret.canFindStart();
 
         while (!isStopRequested() && opModeIsActive()) {
-            //3 rumbles with 30 seconds left, 2 rumbles with 10 seconds left
-            if (!warned30 && matchTimer.seconds() >= 90) {
-                gamepad1.rumbleBlips(3);
-                gamepad2.rumbleBlips(3);
-                warned30 = true;
-            }
-            if (!warned10 && matchTimer.seconds() >= 110) {
-                gamepad1.rumbleBlips(2);
-                gamepad2.rumbleBlips(2);
-                warned10 = true;
-            }
             //teleop is over at 2 minutes, rumbles until it's stopped
             if (!warnedEnd && matchTimer.seconds() >= 120) {
                 gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
@@ -126,20 +139,20 @@ public class TeleRedLeft extends LinearOpMode {
             //circle resets the location to the corner on the side the robot is on, heading stays from odometry
             if (gamepad2.circle && !lastCircle) {
                 double cornerX = currentPose.position.x > Turret.sideLineX ? 60 : -60;
-                currentPose = new Pose2d(cornerX, -60, currentPose.heading.toDouble());
+                currentPose = new Pose2d(cornerX, 60 * allianceY, currentPose.heading.toDouble());
                 drive.localizer.setPose(currentPose);
-                gamepad1.rumble(1000); //1 second rumble on both so everyone knows the reset happened
-                gamepad2.rumble(1000);
+                gamepad1.rumble(500); //half second rumble on both so everyone knows the reset happened
+                gamepad2.rumble(500);
             }
             lastCircle = gamepad2.circle;
 
             //gamepad 1 triangle drives to the shot spot on this side, press again to cancel
             if (gamepad1.triangle && !lastTriangle) {
                 if (shotMode == DRIVING) {
-                    Vector2d shotSpot = new Vector2d(currentPose.position.x > Turret.sideLineX ? 54 : -54, -11);
+                    Vector2d shotSpot = new Vector2d(currentPose.position.x > Turret.sideLineX ? 54 : -54, 11 * allianceY);
                     //turns on the way so it ends up facing the goal on that side
                     double faceGoal = Math.atan2(Turret.goalY - shotSpot.y, Turret.getGoalX(new Pose2d(shotSpot, 0)) - shotSpot.x);
-                    shotTarget = new Pose2d(shotSpot, faceGoal);
+                    Pose2d shotTarget = new Pose2d(shotSpot, faceGoal);
                     goToShot = drive.actionBuilder(currentPose)
                             .strafeToLinearHeading(shotTarget.position, shotTarget.heading, fastVel, fastAccel)
                             .build();
@@ -217,7 +230,39 @@ public class TeleRedLeft extends LinearOpMode {
             //only feeds while the flywheel is up to speed, see Transfer speedGate
             boolean feeding = transfer.feed(gamepad2.right_bumper, flywheel.returnVel(), speed * shotVelocity);
 
-            intake.runIntake(gamepad2.left_bumper ? 1 : 0);
+            //color sensor runs the intake
+            int color = ballSensor.getColor();
+
+            //yellow seen long enough means the intake is full, stops it and rumbles both once
+            if (color != BallSensor.YELLOW) {
+                yellowTimer.reset();
+            } else if (yellowTimer.seconds() >= BallSensor.yellowStopTime && !intakeFull) {
+                intakeFull = true;
+                gamepad1.rumble(200);
+                gamepad2.rumble(200);
+            }
+            //pressing gamepad 2 left bumper again starts the intake back up
+            if (gamepad2.left_bumper && !lastLeftBumper) {
+                intakeFull = false;
+                yellowTimer.reset();
+            }
+            lastLeftBumper = gamepad2.left_bumper;
+
+            //red or blue gets spit back out right away
+            if (color == BallSensor.RED || color == BallSensor.BLUE) {
+                rejecting = true;
+                rejectTimer.reset();
+            } else if (rejectTimer.seconds() >= BallSensor.rejectTime) {
+                rejecting = false;
+            }
+
+            if (rejecting) {
+                intake.runIntake(-1);
+            } else if (intakeFull) {
+                intake.runIntake(0);
+            } else {
+                intake.runIntake(gamepad2.left_bumper ? 1 : 0);
+            }
 
 
             //square outtakes the intake for 0.08 seconds to spit out one ball, same if tapped or held
@@ -235,6 +280,7 @@ public class TeleRedLeft extends LinearOpMode {
             telemetry.addData("velocity", flywheel.returnVel());
             telemetry.addData("targetVelocity", speed * shotVelocity);
             telemetry.addData("feeding", feeding ? 1 : 0);
+            telemetry.addData("test", "upload 6");
             telemetry.update();
         }
     }
