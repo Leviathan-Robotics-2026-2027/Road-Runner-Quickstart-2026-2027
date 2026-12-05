@@ -5,11 +5,12 @@ import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.DcMotorEx;
+import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Flywheel;
-import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 
 import com.qualcomm.robotcore.util.ElapsedTime;
@@ -29,7 +30,9 @@ public class FlywheelTest extends LinearOpMode {
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
         Flywheel flywheel = new Flywheel(hardwareMap);
-        Intake intake = new Intake(hardwareMap);
+        //just the intake motor, no ramp servos
+        DcMotorEx intake = hardwareMap.get(DcMotorEx.class, "intake");
+        intake.setDirection(DcMotorSimple.Direction.REVERSE); //same as the Intake board
         Transfer transfer = new Transfer(hardwareMap);
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
 
@@ -63,7 +66,7 @@ public class FlywheelTest extends LinearOpMode {
 
             //right bumper runs transfer, left bumper runs intake
             boolean feeding = transfer.feed(gamepad1.right_bumper, flywheel.returnVel(), testVelocity);
-            intake.runIntake(gamepad1.left_bumper ? 1 : 0);
+            intake.setPower(gamepad1.left_bumper ? 1 : 0);
 
             //square outtakes the intake for 0.2 seconds, same if tapped or held
             if (gamepad1.square && !lastSquare) {
@@ -72,7 +75,7 @@ public class FlywheelTest extends LinearOpMode {
             }
             lastSquare = gamepad1.square;
             if (outtaking && outtakeTimer.seconds() < 0.08) {
-                intake.runIntake(-1);
+                intake.setPower(-1);
             } else {
                 outtaking = false;
             }

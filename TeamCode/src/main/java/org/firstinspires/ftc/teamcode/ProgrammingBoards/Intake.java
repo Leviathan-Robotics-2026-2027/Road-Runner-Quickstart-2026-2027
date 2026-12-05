@@ -15,13 +15,16 @@ public class Intake {
     public static double rampDownDirection = -1; //flip to 1 if the ramp goes the wrong way
 
     public DcMotorEx intake;
-    public Servo ramp;
+    public Servo rampLeft;
+    public Servo rampRight; //same as left but spins the opposite way
     private boolean rampIsDown = false;
 
     public Intake(HardwareMap hardwareMap){
         intake = hardwareMap.get(DcMotorEx.class, "intake");
         intake.setDirection(DcMotorSimple.Direction.REVERSE);
-        ramp = hardwareMap.get(Servo.class, "flowerIntake");
+        rampLeft = hardwareMap.get(Servo.class, "flowerRampLeft");
+        rampRight = hardwareMap.get(Servo.class, "flowerRampRight");
+        rampRight.setDirection(Servo.Direction.REVERSE); //same position, opposite direction
         rampUp(); //starts straight up
     }
 
@@ -31,12 +34,18 @@ public class Intake {
 
     public void rampUp(){
         rampIsDown = false;
-        ramp.setPosition(rampUpPosition);
+        setRamp(rampUpPosition);
     }
 
     public void rampDown(){
         rampIsDown = true;
-        ramp.setPosition(rampUpPosition + rampDownDirection * rampDownDegrees / rampServoRange);
+        setRamp(rampUpPosition + rampDownDirection * rampDownDegrees / rampServoRange);
+    }
+
+    //moves both ramp servos together
+    private void setRamp(double position){
+        rampLeft.setPosition(position);
+        rampRight.setPosition(position);
     }
 
     //switches the ramp between up and down
