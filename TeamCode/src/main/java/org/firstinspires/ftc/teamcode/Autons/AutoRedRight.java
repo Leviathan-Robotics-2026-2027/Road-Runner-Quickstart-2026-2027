@@ -15,6 +15,7 @@ import com.acmerobotics.roadrunner.SequentialAction;
 import com.acmerobotics.roadrunner.SleepAction;
 import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 import com.acmerobotics.roadrunner.Vector2d;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
@@ -52,6 +53,8 @@ public class AutoRedRight extends LinearOpMode {
     public static double farPickupDistance = 13; //inches it moves into the far flower
     public static double cornerSpeed = 1.25; //speed multiplier for the corner pickup moves, 1.25 saves about 0.5 seconds
     public static double tippedFarShotDrop = 10; //flywheel ticks per second lower for the second flower shot when the hive was tipped
+    public static double secondShotWait = 1; //extra seconds before the second shot
+    public static double lastShotTurn = 3; //degrees the turret aims right of the goal for the last shot
     public static double crossSpeed = 0.75; //speed multiplier for crossing sides, lower keeps the wheels from slipping on the curve
 
     private Flywheel flywheel;
@@ -68,9 +71,11 @@ public class AutoRedRight extends LinearOpMode {
     private boolean transfer = false; //true spins the transfer
     private boolean crossed = false; //true once it's on the other side, shots there re-aim with the limelight
     private boolean tagAim = false; //true points the turret at the april tags when it sees them
+    private boolean tagLocked = false; //tags were seen during this shot, so it holds the tag aim if they drop out
     private double velocityDrop = 0; //taken off the flywheel target
     private VoltageSensor battery;
     private FtcDashboard dashboard;
+    private java.util.List<LynxModule> hubs; //manual bulk reads, one read of every hub per loop
 
     @Override
     public void runOpMode() throws InterruptedException {
@@ -85,6 +90,11 @@ public class AutoRedRight extends LinearOpMode {
 
         Pose2d startPose = new Pose2d(58, -12, Math.toRadians(180)); //same as meep meep
         drive = new MecanumDrive(hardwareMap, startPose);
+        //reads each hub once per loop instead of again every time a value is read twice
+        hubs = hardwareMap.getAll(LynxModule.class);
+        for (LynxModule hub : hubs) {
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+        }
 
         //paths from meep meep, each one starts where the last one ends
         Pose2d pose0 = new Pose2d(50, -12, Math.toRadians(180)); //8 inches forward from the start, first shot
@@ -139,6 +149,7 @@ public class AutoRedRight extends LinearOpMode {
         //starts crossing right away and scans on the way, only stops to shoot if the hive is still standing
         boolean hiveStanding = runAndScan(toFarShot);
         if (hiveStanding) {
+            run(new SleepAction(secondShotWait));
             shoot(); //intake still on
             intake = false; //intake off while crossing sides
             Pose2d here = drive.localizer.getPose();
@@ -148,14 +159,18 @@ public class AutoRedRight extends LinearOpMode {
                     .build());
             intake = true; //movement done, intake back on
             crossed = true;
+            turret.addAimOffset(-lastShotTurn); //last shot aims a little right, counterclockwise is positive
             farFlowerAndShoot(); //picks up, turns around on the way to the shot spot and shoots
+            turret.addAimOffset(lastShotTurn);
 
-            cornerPickup(afterFlowerShot, null);
-            shoot();
+            //corner pickup off for now, goes straight to park
+            //cornerPickup(afterFlowerShot, null);
+            //shoot();
         } else {
             intake = true; //cross is done, intake back on
             crossed = true;
             run(new SleepAction(0.5)); //lets the flywheel settle before shooting
+            run(new SleepAction(secondShotWait));
             shoot(); //shoots the balls from the first flower
 
             //turns around on the way to the second flower, then the same flower and corner steps as the other case
@@ -163,11 +178,13 @@ public class AutoRedRight extends LinearOpMode {
                     .strafeToLinearHeading(farFlower.position, farFlower.heading)
                     .build());
             velocityDrop = tippedFarShotDrop; //lower speed for this shot only
+            turret.addAimOffset(-lastShotTurn); //last shot aims a little right, counterclockwise is positive
             farFlowerAndShoot(); //picks up, turns around on the way to the shot spot and shoots
+            turret.addAimOffset(lastShotTurn);
             velocityDrop = 0;
-            cornerPickup(afterFlowerShot, null); //ends at the shot spot facing 0
-
-            shoot(); //shoots on this side either way
+            //corner pickup off for now, goes straight to park
+            //cornerPickup(afterFlowerShot, null); //ends at the shot spot facing 0
+            //shoot(); //shoots on this side either way
         }
 
         //parks at the end
@@ -230,6 +247,7 @@ public class AutoRedRight extends LinearOpMode {
     //after the cross the turret locks onto the april tags during the wait and the shot, odometry aim otherwise
     private void shoot() {
         tagAim = crossed;
+        tagLocked = false; //odometry aim until the tags are seen this shot
         run(new SleepAction(preShootWait));
         transfer = true;
         run(new SleepAction(shootTime));
@@ -268,6 +286,7 @@ public class AutoRedRight extends LinearOpMode {
         ElapsedTime readyTimer = new ElapsedTime();
         boolean ready = false;
         while (opModeIsActive() && waitTimer.seconds() < maxWait) {
+            clearCache();
             drive.updatePoseEstimate();
             Pose2d pose = drive.localizer.getPose();
             double target = Flywheel.shotVelocity - velocityDrop;
@@ -298,6 +317,7 @@ public class AutoRedRight extends LinearOpMode {
         boolean scanning = true;
         boolean running = true;
         while (opModeIsActive() && running) {
+            clearCache();
             TelemetryPacket packet = new TelemetryPacket();
             running = action.run(packet);
 
@@ -356,6 +376,7 @@ public class AutoRedRight extends LinearOpMode {
         boolean dropped = false;
         boolean running = true;
         while (opModeIsActive() && running) {
+            clearCache();
             TelemetryPacket packet = new TelemetryPacket();
             running = action.run(packet);
             if (!dropped && moveTimer.seconds() >= dropAt) {
@@ -377,13 +398,18 @@ public class AutoRedRight extends LinearOpMode {
     private void run(Action action) {
         boolean running = true;
         while (opModeIsActive() && running) {
+            clearCache();
             TelemetryPacket packet = new TelemetryPacket();
             running = action.run(packet);
 
             double flywheelTarget = Flywheel.shotVelocity - velocityDrop;
             flywheel.update(flywheelTarget, battery.getVoltage());
             Pose2d pose = drive.localizer.getPose();
-            if (!(tagAim && turret.aimAtTag(pose))) {
+            if (tagAim && turret.aimAtTag(pose)) {
+                tagLocked = true;
+            } else if (tagAim && tagLocked) {
+                turret.holdTarget(); //tags dropped out for a moment, keeps the last tag aim instead of jumping to odometry
+            } else {
                 turret.aimAtGoal(pose, new PoseVelocity2d(new Vector2d(0, 0), 0));
             }
             runIntake();
@@ -392,6 +418,13 @@ public class AutoRedRight extends LinearOpMode {
             packet.put("Velocity", flywheel.returnVel());
             packet.put("targetVelocity", flywheelTarget);
             dashboard.sendTelemetryPacket(packet);
+        }
+    }
+
+    //new hub readings for this loop
+    private void clearCache() {
+        for (LynxModule hub : hubs) {
+            hub.clearBulkCache();
         }
     }
 }

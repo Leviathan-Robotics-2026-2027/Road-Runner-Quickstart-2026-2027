@@ -63,6 +63,12 @@ public class Transfer {
         return gateOpen;
     }
 
+    //full speed backwards on the motor and the servo, ignores transferSpeed
+    public void outtake() {
+        transfer.setPower(-1);
+        transferServo.setPower(-1);
+    }
+
     //runs the transfer motor and servo together, negative runs them backwards
     public void run(double pwr) {
         transfer.setPower(pwr * transferSpeed);

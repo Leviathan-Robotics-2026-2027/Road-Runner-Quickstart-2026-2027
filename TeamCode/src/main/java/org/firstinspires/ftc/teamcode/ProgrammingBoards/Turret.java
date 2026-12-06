@@ -43,8 +43,8 @@ public class Turret {
     public static double kP = 2; //percent power per degree off
     public static double kD = 0; //damps fast changes in error
     public static double kV = 0; //helps keep up while the robot turns or drives
-    public static double kS = 0; //percent power to overcome friction
-    public static double tolerance = 4; //degrees, close enough to stop
+    public static double kS = 3; //percent power to overcome friction, lets it get the last few degrees
+    public static double tolerance = 2; //degrees, close enough to stop
     public static double maxPower = 60; //percent power cap
 
     public static double turretSpeed = -0.2; //manual stick speed
@@ -110,6 +110,7 @@ public class Turret {
     private boolean settling = false;
     private double lastResultTime = -1;
     private boolean seesTag = false; //last picture had a goal tag in it
+    private int tagCount = 0; //goal cell tags in the last picture
     private final ElapsedTime tagAimTimer = new ElapsedTime(); //time since aimAtTag last ran
     private static final double hiveCenterY = 12.75; //inches, each hive's tags are centered on this y
     //recent turret angles, so a late camera picture can be matched to where the turret was when it was taken
@@ -215,6 +216,16 @@ public class Turret {
 
     public double getTargetAngle() {
         return targetAngle;
+    }
+
+    //goal cell tags in the last picture tag aim used
+    public int getTagCount() {
+        return seesTag ? tagCount : 0;
+    }
+
+    //true if a limelight is plugged in and named "limelight"
+    public boolean hasLimelight() {
+        return limelight != null;
     }
 
     //goal x for whichever side the robot is on
@@ -383,6 +394,11 @@ public class Turret {
     private double tagDistanceFromCenter(int tip) {
         double tilt = Math.toRadians(hiveTilt);
         return tagAlongArm * Math.cos(tilt) + tip * tagBelowArm * Math.sin(tilt);
+    }
+
+    //tag height with the cell level, used when it doesn't matter which way the cell is tipped
+    private double levelTagHeight() {
+        return hivePivotHeight - tagBelowArm * Math.cos(Math.toRadians(hiveTilt));
     }
 
     private double tagHeight(int tip) {
@@ -640,11 +656,21 @@ public class Turret {
         if (result.getTimestamp() != lastResultTime || justStarted) {
             lastResultTime = result.getTimestamp();
 
+            //the picture is a little old, so use where the turret was when it was taken
+            double captureTime = result.getControlHubTimeStamp() - result.getCaptureLatency()
+                    - result.getTargetingLatency() - result.getParseLatency();
+            double angleThen = angleAt(captureTime);
+
             //only use the cell we're shooting at, so tags on the other cell don't pull the aim
             int side = pose.position.x > sideLineX ? 1 : -1;
-            double centerY = Math.signum(goalY) * hiveCenterY;
+            double centerY = Math.signum(goalY) * hiveCenterY; //center of all 4 tags, same as the center of the middle 2
+            //camera direction on the field when the picture was taken
+            double cameraAngle = pose.heading.toDouble()
+                    + (cameraOnTurret ? Math.toRadians(angleThen) : 0) + Math.toRadians(cameraYaw);
             int n = 0;
+            int centers = 0;
             double sumOffset = 0, sumTx = 0, sumOffsetSq = 0, sumOffsetTx = 0;
+            double sumForward = 0, sumLeft = 0;
             for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
                 double[] tagPosition = findTag(tag.getFiducialId());
                 if (tagPosition == null || (int) tagPosition[2] != side
@@ -658,24 +684,33 @@ public class Turret {
                 sumTx += tx;
                 sumOffsetSq += offset * offset;
                 sumOffsetTx += offset * tx;
+
+                //where this tag is from the camera, then slide along the hive to the cell center
+                //works with just one tag in view
+                double[] seen = tagFromCamera(levelTagHeight(), tx, tag.getTargetYDegrees());
+                if (seen != null) {
+                    double toCenter = -offset; //field inches along y from this tag to the center
+                    sumForward += seen[0] + toCenter * Math.sin(cameraAngle);
+                    sumLeft += seen[1] + toCenter * Math.cos(cameraAngle);
+                    centers++;
+                }
             }
+            tagCount = n;
             seesTag = n > 0;
             if (!seesTag) {
                 return false;
             }
 
-            //line through the tags gives the cell center even when only some tags are in view
             double centerTx = sumTx / n;
             double denominator = n * sumOffsetSq - sumOffset * sumOffset;
             if (n >= 2 && Math.abs(denominator) > 1e-6) {
+                //2+ tags: line through them in the picture, read at the cell center, only uses the picture
                 double slope = (n * sumOffsetTx - sumOffset * sumTx) / denominator;
                 centerTx = (sumTx - slope * sumOffset) / n;
+            } else if (centers > 0) {
+                //1 tag: slides from that tag over to the cell center using how far away it is
+                centerTx = -Math.toDegrees(Math.atan2(sumLeft / centers, sumForward / centers));
             }
-
-            //the picture is a little old, so use where the turret was when it was taken
-            double captureTime = result.getControlHubTimeStamp() - result.getCaptureLatency()
-                    - result.getTargetingLatency() - result.getParseLatency();
-            double angleThen = angleAt(captureTime);
 
             //tx is positive when the tags are right of center, the turret is positive counterclockwise
             double newTarget = angleThen + cameraYaw - centerTx + aimOffset;

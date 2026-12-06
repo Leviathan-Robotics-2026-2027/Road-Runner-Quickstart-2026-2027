@@ -11,9 +11,9 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class Flywheel {
     //edit these live in the dashboard config tab
     //kV, kP, kD are divided by 10000 in the math so they stay whole-ish numbers
-    public static double shotVelocity = 765; //flywheel speed every auton and teleop uses, ticks per second
-    public static double kV = 9.7; //base power for a speed
-    public static double kS = 0; //percent power to overcome friction
+    public static double shotVelocity = 760; //flywheel speed every auton and teleop uses, ticks per second
+    public static double kV = 10.2; //base power for a speed
+    public static double kS = 0.01; //percent power to overcome friction
     public static double kP = 75; //push back against speed error
     public static double kD = 0.3; //damps fast changes
     public static double nominalVoltage = 12; //voltage kV and kS are tuned for

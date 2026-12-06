@@ -13,6 +13,7 @@ import com.acmerobotics.roadrunner.VelConstraint;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.PoseVelocity2d;
 import com.acmerobotics.roadrunner.Vector2d;
+import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Gamepad;
@@ -37,18 +38,17 @@ public class TeleRedLeft extends LinearOpMode {
     //edit live in the dashboard config tab, flywheel pidf is under Flywheel
 
     //flywheel speeds up the farther the robot is from the goal
-    public static boolean distanceSpeed = true; //false uses Flywheel.shotVelocity everywhere
+    public static boolean distanceSpeed = false; //false uses Flywheel.shotVelocity everywhere
     public static double closeDistance = 32; //inches, at or closer than this uses Flywheel.shotVelocity
     public static double farDistance = 72; //inches of the farthest shot distance
-    public static double farVelocity = 800; //shot speed at farDistance
-    public static double maxVelocity = 800; //speed never goes above this
+    public static double farVelocity = 820; //shot speed at farDistance
+    public static double maxVelocity = 820; //speed never goes above this
     public static double velocityStep = 5; //gamepad 2 dpad up and down change the target velocity by this
 
     //driving speeds, 1 is full speed
     public static double driveSpeed = 1; //normal driving speed
     public static double brakeSpeed = 0.4; //speed with gamepad 1 right trigger all the way pressed
 
-    public static double stickTurretSpeed = 0.75; //gamepad 2 left stick turret speed, 1 is as fast as the triggers
 
     //gamepad 2 triangle tag aim only works below these speeds
     public static double tagAimMaxSpeed = 3; //inches per second
@@ -71,7 +71,7 @@ public class TeleRedLeft extends LinearOpMode {
     protected double allianceY = -1; //-1 is red (y < 0), 1 is blue (y > 0)
     protected double startX = -60; //start corner x
     protected double startHeading = 0; //start heading in degrees
-    protected boolean useAutonEnd = true; //false always starts in the corner, for TestTele
+    protected boolean useAutonEnd = true; //false always starts in the corner, for the test teleops
 
     @Override
     public void runOpMode() throws InterruptedException {
@@ -102,6 +102,11 @@ public class TeleRedLeft extends LinearOpMode {
         ballSensor = new BallSensor(hardwareMap);
 
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
+        //reads each hub once per loop instead of again every time a value is read twice
+        java.util.List<LynxModule> hubs = hardwareMap.getAll(LynxModule.class);
+        for (LynxModule hub : hubs) {
+            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
+        }
         double speed = 1; //flywheel speed
         //after auton the turret keeps its angle from auton, so only reset when starting in the corner
         if (!fromAuton) {
@@ -111,8 +116,6 @@ public class TeleRedLeft extends LinearOpMode {
         boolean lastCircle = false;
         boolean lastCross2 = false;
         boolean turretLocked = false; //gamepad 2 cross locks the turret straight
-        boolean lastSquare = false;
-        boolean outtaking = false;
         boolean lastTriangle = false;
         double velocityAdjust = 0; //added to the target velocity by the gamepad 2 dpad
         boolean lastDpadUp2 = false;
@@ -126,11 +129,10 @@ public class TeleRedLeft extends LinearOpMode {
                 new AngularVelConstraint(MecanumDrive.PARAMS.maxAngVel * shotSpeed)));
         AccelConstraint fastAccel = new ProfileAccelConstraint(
                 MecanumDrive.PARAMS.minProfileAccel * shotSpeed, MecanumDrive.PARAMS.maxProfileAccel * shotSpeed);
-        ElapsedTime outtakeTimer = new ElapsedTime();
         ElapsedTime rejectTimer = new ElapsedTime(); //time since red or blue was last seen
         boolean rejecting = false;
 
-        telemetry.addData("test", "upload 6");
+        telemetry.addData("test", "upload 8");
         telemetry.update();
         waitForStart();
         if (fromAuton) {
@@ -138,9 +140,12 @@ public class TeleRedLeft extends LinearOpMode {
         }
         ElapsedTime matchTimer = new ElapsedTime(); //teleop is 2 minutes
         boolean warnedEnd = false;
-        boolean findingStart = turret.canFindStart();
 
         while (!isStopRequested() && opModeIsActive()) {
+            for (LynxModule hub : hubs) {
+                hub.clearBulkCache(); //new hub readings for this loop
+            }
+            double voltage = battery.getVoltage(); //read once per loop, it's a slow read
             //teleop is over at 2 minutes, rumbles until it's stopped
             if (!warnedEnd && matchTimer.seconds() >= 120) {
                 gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
@@ -182,9 +187,6 @@ public class TeleRedLeft extends LinearOpMode {
             }
             lastTriangle = gamepad1.triangle;
 
-            boolean sticksReleased = Math.abs(gamepad1.left_stick_y) < 0.05
-                    && Math.abs(gamepad1.left_stick_x) < 0.05
-                    && Math.abs(gamepad1.right_stick_x) < 0.05;
             if (shotMode == GOING) {
                 if (!goToShot.run(new TelemetryPacket())) {
                     drive.setDrivePowers(new PoseVelocity2d(new Vector2d(0, 0), 0));
@@ -192,19 +194,19 @@ public class TeleRedLeft extends LinearOpMode {
                     gamepad2.rumble(500); //tells gamepad 2 to hold right bumper and shoot
                 }
             } else if (shotMode == WAITING) {
-                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //only gamepad 2 left stick, triggers and dpad left/right move it
+                drive.setDrivePowers(freezeDrive(voltage)); //only gamepad 2 left stick, triggers and dpad left/right move it
                 if (gamepad2.right_bumper) {
                     shotMode = SHOOTING;
                 }
             } else if (shotMode == SHOOTING) {
-                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //gamepad 1 can't drive while gamepad 2 shoots, gamepad 2 left stick, triggers and dpad left/right still move it
+                drive.setDrivePowers(freezeDrive(voltage)); //gamepad 1 can't drive while gamepad 2 shoots, gamepad 2 left stick, triggers and dpad left/right still move it
                 if (!gamepad2.right_bumper) {
                     shotMode = DRIVING;
                     gamepad1.rumble(300); //driving is back
                 }
             } else if (gamepad2.right_bumper) {
                 //gamepad 2 is shooting, gamepad 1 can't drive until right bumper is let go, gamepad 2 left stick, triggers and dpad left/right still move it
-                drive.setDrivePowers(freezeDrive(battery.getVoltage()));
+                drive.setDrivePowers(freezeDrive(voltage));
                 shootFrozen = true;
             } else {
                 if (shootFrozen) {
@@ -220,8 +222,7 @@ public class TeleRedLeft extends LinearOpMode {
                         -gamepad1.right_stick_x * brake));
             }
             double distanceToGoal = Turret.getDistanceToGoal(currentPose);
-            //no distance speed during the sweep, the location isn't known yet
-            double shotVelocity = distanceSpeed && !findingStart ? velocityForDistance(distanceToGoal) : Flywheel.shotVelocity;
+            double shotVelocity = distanceSpeed ? velocityForDistance(distanceToGoal) : Flywheel.shotVelocity;
             //gamepad 2 dpad up and down raise or lower the target velocity, one step per press
             if (gamepad2.dpad_up && !lastDpadUp2) {
                 velocityAdjust += velocityStep;
@@ -232,7 +233,7 @@ public class TeleRedLeft extends LinearOpMode {
             lastDpadUp2 = gamepad2.dpad_up;
             lastDpadDown2 = gamepad2.dpad_down;
             shotVelocity += velocityAdjust;
-            flywheel.update(speed * shotVelocity, battery.getVoltage());
+            flywheel.update(speed * shotVelocity, voltage);
 
             //gamepad 1 right bumper toggles the ramp up and down
             if (gamepad1.right_bumper && !lastRampButton) {
@@ -244,40 +245,33 @@ public class TeleRedLeft extends LinearOpMode {
             //during the shooting freeze the triggers drive forward and back instead
             boolean frozen = shotMode == WAITING || shotMode == SHOOTING || shootFrozen;
             double manualTurret = frozen ? 0 : gamepad2.right_trigger - gamepad2.left_trigger;
-            //gamepad 2 left stick turns it too, a bit slower than the triggers
-            manualTurret += gamepad2.left_stick_x * stickTurretSpeed;
-            manualTurret = Math.max(-1, Math.min(1, manualTurret));
 
             //gamepad 2 cross locks the turret straight, press again to go back to auto aim
             if (gamepad2.cross && !lastCross2) {
                 turretLocked = !turretLocked;
-                findingStart = false; //locking stops the startup sweep
             }
             lastCross2 = gamepad2.cross;
 
-            //any stick or trigger cancels the startup sweep
-            if (findingStart && (!sticksReleased || Math.abs(manualTurret) > 0.1)) {
-                findingStart = false;
-            }
-
-            if (findingStart) {
-                Pose2d startPose = turret.findStartPose();
-                if (startPose != null) {
-                    drive.localizer.setPose(startPose);
-                    findingStart = false;
-                }
-            } else if (turretLocked) {
+            //the limelight never changes odometry, it's only used to aim while triangle is held
+            String turretMode;
+            if (turretLocked) {
                 turret.aimAtAngle(0); //locked straight, nothing else moves it
+                turretMode = "locked straight";
             } else if (Math.abs(manualTurret) > 0.1) {
                 turret.spinTurret(manualTurret);
+                turretMode = "manual";
             } else if (gamepad2.triangle && !moving) {
                 //holding triangle aims with the limelight only, no odometry
                 //no tag this loop just holds the last aim instead of jumping to the odometry aim
-                if (!turret.aimAtTag(currentPose)) {
+                if (turret.aimAtTag(currentPose)) {
+                    turretMode = "limelight";
+                } else {
                     turret.holdTarget();
+                    turretMode = turret.hasLimelight() ? "limelight, no tags seen" : "no limelight found";
                 }
             } else {
                 turret.aimAtGoal(currentPose, robotVel);
+                turretMode = gamepad2.triangle ? "odometry, robot moving so triangle is off" : "odometry";
             }
 
             //gamepad 2 runs the intake and transfer
@@ -302,29 +296,28 @@ public class TeleRedLeft extends LinearOpMode {
             }
 
 
-            //square outtakes the intake for 0.08 seconds to spit out one ball, same if tapped or held
-            if (gamepad2.square && !lastSquare) {
-                outtaking = true;
-                outtakeTimer.reset();
-            }
-            lastSquare = gamepad2.square;
-            if (outtaking && outtakeTimer.seconds() < 0.08) {
+            //holding square outtakes the intake and transfer at full speed
+            if (gamepad2.square) {
                 intake.runIntake(-1);
-            } else {
-                outtaking = false;
+                transfer.outtake();
             }
 
             telemetry.addData("velocity", flywheel.returnVel());
             telemetry.addData("targetVelocity", speed * shotVelocity);
             telemetry.addData("velocity adjust", velocityAdjust);
             telemetry.addData("turret locked", turretLocked);
+            telemetry.addData("turret mode", turretMode);
+            telemetry.addData("turret angle", "%.1f  target %.1f", turret.getAngle(), turret.getTargetAngle());
+            telemetry.addData("tags seen", turret.getTagCount());
+            telemetry.addData("pose", "x %.1f  y %.1f  heading %.1f", currentPose.position.x, currentPose.position.y,
+                    Math.toDegrees(currentPose.heading.toDouble()));
             telemetry.addData("feeding", feeding ? 1 : 0);
-            telemetry.addData("test", "upload 6");
+            telemetry.addData("test", "upload 8");
             telemetry.update();
         }
     }
 
-    //during the freeze, gamepad 2 dpad up/down drives forward/back and left/right strafes, nothing held stays still
+    //during the freeze, gamepad 2 left stick up/down and the triggers drive forward/back, dpad left/right strafes, nothing held stays still
     //uses the drive's tuned kS and kV to turn freezeSpeed into motor power, strafing needs more power for the same speed
     private PoseVelocity2d freezeDrive(double batteryVoltage) {
         //left stick up or left trigger forward, stick down or right trigger back, dpad left and right strafe
