@@ -695,6 +695,17 @@ public class Turret {
     }
 
     //pd toward targetAngle, turretRate is how fast the target is moving in degrees per second
+    //stays on the last target without picking a new one, for when the tags drop out for a moment
+    public void holdTarget() {
+        moveToTarget(getAngle(), 0);
+    }
+
+    //points the turret at a set angle from robot forward, 0 is straight
+    public void aimAtAngle(double angle) {
+        targetAngle = angle;
+        moveToTarget(getAngle(), 0);
+    }
+
     private void moveToTarget(double currentAngle, double turretRate) {
         double dt = timer.seconds();
         timer.reset();

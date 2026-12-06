@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 
 @Config
 public class Transfer {
-    public static double transferSpeed = 1; //every transfer power gets multiplied by this
+    public static double transferSpeed = 0.85; //every transfer power gets multiplied by this
 
     //speed gate: only feed a ball when the flywheel is back up to speed
     //edit these live in the dashboard config tab

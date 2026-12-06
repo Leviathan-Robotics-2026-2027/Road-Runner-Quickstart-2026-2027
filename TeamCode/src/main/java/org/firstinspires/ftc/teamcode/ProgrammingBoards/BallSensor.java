@@ -20,8 +20,7 @@ public class BallSensor {
     public static double minSaturation = 0.4;
     public static double minBrightness = 0.1;
 
-    //intake timing, used by IntakeTest and the teleop
-    public static double yellowStopTime = 0.25; //seconds of seeing yellow before the intake stops
+    //intake timing, used by the teleops and autons
     public static double rejectTime = 0.3; //seconds it keeps outtaking after red or blue is gone
 
     //hue ranges in degrees, 0 to 360
