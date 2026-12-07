@@ -13,7 +13,6 @@ import com.acmerobotics.roadrunner.VelConstraint;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.PoseVelocity2d;
 import com.acmerobotics.roadrunner.Vector2d;
-import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.Gamepad;
@@ -102,11 +101,6 @@ public class TeleRedLeft extends LinearOpMode {
         ballSensor = new BallSensor(hardwareMap);
 
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
-        //reads each hub once per loop instead of again every time a value is read twice
-        java.util.List<LynxModule> hubs = hardwareMap.getAll(LynxModule.class);
-        for (LynxModule hub : hubs) {
-            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
-        }
         double speed = 1; //flywheel speed
         //after auton the turret keeps its angle from auton, so only reset when starting in the corner
         if (!fromAuton) {
@@ -132,7 +126,7 @@ public class TeleRedLeft extends LinearOpMode {
         ElapsedTime rejectTimer = new ElapsedTime(); //time since red or blue was last seen
         boolean rejecting = false;
 
-        telemetry.addData("test", "upload 8");
+        telemetry.addData("test", "upload 6");
         telemetry.update();
         waitForStart();
         if (fromAuton) {
@@ -142,10 +136,6 @@ public class TeleRedLeft extends LinearOpMode {
         boolean warnedEnd = false;
 
         while (!isStopRequested() && opModeIsActive()) {
-            for (LynxModule hub : hubs) {
-                hub.clearBulkCache(); //new hub readings for this loop
-            }
-            double voltage = battery.getVoltage(); //read once per loop, it's a slow read
             //teleop is over at 2 minutes, rumbles until it's stopped
             if (!warnedEnd && matchTimer.seconds() >= 120) {
                 gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
@@ -194,19 +184,19 @@ public class TeleRedLeft extends LinearOpMode {
                     gamepad2.rumble(500); //tells gamepad 2 to hold right bumper and shoot
                 }
             } else if (shotMode == WAITING) {
-                drive.setDrivePowers(freezeDrive(voltage)); //only gamepad 2 left stick, triggers and dpad left/right move it
+                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //only gamepad 2 left stick, triggers and dpad left/right move it
                 if (gamepad2.right_bumper) {
                     shotMode = SHOOTING;
                 }
             } else if (shotMode == SHOOTING) {
-                drive.setDrivePowers(freezeDrive(voltage)); //gamepad 1 can't drive while gamepad 2 shoots, gamepad 2 left stick, triggers and dpad left/right still move it
+                drive.setDrivePowers(freezeDrive(battery.getVoltage())); //gamepad 1 can't drive while gamepad 2 shoots, gamepad 2 left stick, triggers and dpad left/right still move it
                 if (!gamepad2.right_bumper) {
                     shotMode = DRIVING;
                     gamepad1.rumble(300); //driving is back
                 }
             } else if (gamepad2.right_bumper) {
                 //gamepad 2 is shooting, gamepad 1 can't drive until right bumper is let go, gamepad 2 left stick, triggers and dpad left/right still move it
-                drive.setDrivePowers(freezeDrive(voltage));
+                drive.setDrivePowers(freezeDrive(battery.getVoltage()));
                 shootFrozen = true;
             } else {
                 if (shootFrozen) {
@@ -233,7 +223,7 @@ public class TeleRedLeft extends LinearOpMode {
             lastDpadUp2 = gamepad2.dpad_up;
             lastDpadDown2 = gamepad2.dpad_down;
             shotVelocity += velocityAdjust;
-            flywheel.update(speed * shotVelocity, voltage);
+            flywheel.update(speed * shotVelocity, battery.getVoltage());
 
             //gamepad 1 right bumper toggles the ramp up and down
             if (gamepad1.right_bumper && !lastRampButton) {
@@ -312,12 +302,12 @@ public class TeleRedLeft extends LinearOpMode {
             telemetry.addData("pose", "x %.1f  y %.1f  heading %.1f", currentPose.position.x, currentPose.position.y,
                     Math.toDegrees(currentPose.heading.toDouble()));
             telemetry.addData("feeding", feeding ? 1 : 0);
-            telemetry.addData("test", "upload 8");
+            telemetry.addData("test", "upload 7");
             telemetry.update();
         }
     }
 
-    //during the freeze, gamepad 2 left stick up/down and the triggers drive forward/back, dpad left/right strafes, nothing held stays still
+    //during the freeze, gamepad 2 dpad up/down drives forward/back and left/right strafes, nothing held stays still
     //uses the drive's tuned kS and kV to turn freezeSpeed into motor power, strafing needs more power for the same speed
     private PoseVelocity2d freezeDrive(double batteryVoltage) {
         //left stick up or left trigger forward, stick down or right trigger back, dpad left and right strafe

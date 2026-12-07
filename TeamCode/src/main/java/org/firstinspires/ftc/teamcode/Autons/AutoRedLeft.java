@@ -8,7 +8,6 @@ import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.PoseVelocity2d;
 import com.acmerobotics.roadrunner.SleepAction;
 import com.acmerobotics.roadrunner.Vector2d;
-import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
@@ -51,7 +50,6 @@ public class AutoRedLeft extends LinearOpMode {
     private Transfer transferBoard;
     private VoltageSensor battery;
     private FtcDashboard dashboard;
-    private java.util.List<LynxModule> hubs; //manual bulk reads, one read of every hub per loop
     private boolean intake = false; //true spins the intake
     private boolean transfer = false; //true spins the transfer
 
@@ -78,11 +76,6 @@ public class AutoRedLeft extends LinearOpMode {
 
         Pose2d startPose = new Pose2d(startX, laneY, Math.toRadians(startHeading));
         drive = new MecanumDrive(hardwareMap, startPose);
-        //reads each hub once per loop instead of again every time a value is read twice
-        hubs = hardwareMap.getAll(LynxModule.class);
-        for (LynxModule hub : hubs) {
-            hub.setBulkCachingMode(LynxModule.BulkCachingMode.MANUAL);
-        }
         Pose2d shotPose = new Pose2d(shotX, laneY, Math.toRadians(startHeading));
 
         Action toShot = drive.actionBuilder(startPose)
@@ -125,7 +118,6 @@ public class AutoRedLeft extends LinearOpMode {
         ElapsedTime seenTimer = new ElapsedTime();
         boolean seeing = false;
         while (opModeIsActive() && waitTimer.seconds() < maxTagWait) {
-            clearCache();
             drive.updatePoseEstimate();
             Pose2d pose = drive.localizer.getPose();
             updateMechanisms(pose);
@@ -152,7 +144,6 @@ public class AutoRedLeft extends LinearOpMode {
         ElapsedTime readyTimer = new ElapsedTime();
         boolean ready = false;
         while (opModeIsActive() && waitTimer.seconds() < maxWait) {
-            clearCache();
             drive.updatePoseEstimate();
             updateMechanisms(drive.localizer.getPose());
             if (Math.abs(Flywheel.shotVelocity - flywheel.returnVel()) <= readyTolerance) {
@@ -189,20 +180,12 @@ public class AutoRedLeft extends LinearOpMode {
     private void run(Action action) {
         boolean running = true;
         while (opModeIsActive() && running) {
-            clearCache();
             TelemetryPacket packet = new TelemetryPacket();
             running = action.run(packet);
             updateMechanisms(drive.localizer.getPose());
             packet.put("Velocity", flywheel.returnVel());
             packet.put("targetVelocity", Flywheel.shotVelocity);
             dashboard.sendTelemetryPacket(packet);
-        }
-    }
-
-    //new hub readings for this loop
-    private void clearCache() {
-        for (LynxModule hub : hubs) {
-            hub.clearBulkCache();
         }
     }
 }

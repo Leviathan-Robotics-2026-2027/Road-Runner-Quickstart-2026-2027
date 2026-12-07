@@ -40,7 +40,6 @@ public class BallSensor {
     private final float[] hsv = new float[3];
     private final ElapsedTime readTimer = new ElapsedTime();
     private int lastColor = NONE;
-    private double lastGain = -1; //gain last sent to the sensor
 
     public BallSensor(HardwareMap hardwareMap) {
         sensor = hardwareMap.get(NormalizedColorSensor.class, "colorSensor");
@@ -61,11 +60,7 @@ public class BallSensor {
     }
 
     private int readColor() {
-        //only sends the gain when it changes, saves a slow sensor write every read
-        if (gain != lastGain) {
-            sensor.setGain((float) gain);
-            lastGain = gain;
-        }
+        sensor.setGain((float) gain);
         NormalizedRGBA rgba = sensor.getNormalizedColors();
         Color.colorToHSV(rgba.toColor(), hsv);
         double hue = hsv[0];
